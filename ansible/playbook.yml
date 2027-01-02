@@ -1,0 +1,128 @@
+---
+- name: Bootstrap and harden Ubuntu/Debian Linux servers
+  hosts: servers
+  become: true
+
+  tasks:
+    - name: Update apt package index and install baseline ops packages
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - curl
+          - git
+          - htop
+          - jq
+          - ncdu
+          - ufw
+          - fail2ban
+          - unattended-upgrades
+          - ca-certificates
+          - gnupg
+          - logrotate
+        state: present
+
+    - name: Set server timezone
+      community.general.timezone:
+        name: "{{ server_timezone }}"
+
+    - name: Create non-root operations user with sudo privileges
+      ansible.builtin.user:
+        name: "{{ ops_user }}"
+        groups: sudo
+        append: true
+        shell: /bin/bash
+        create_home: true
+
+    - name: Deploy authorized SSH public key for operations user
+      ansible.posix.authorized_key:
+        user: "{{ ops_user }}"
+        key: "{{ ops_ssh_public_key }}"
+        state: present
+      when: "'replace-with-your-public-key' not in ops_ssh_public_key"
+
+    - name: Apply SSH daemon hardening drop-in configuration
+      ansible.builtin.template:
+        src: templates/sshd_hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/99-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: "/usr/sbin/sshd -t -f %s"
+      when: "'replace-with-your-public-key' not in ops_ssh_public_key"
+      notify: Reload sshd
+
+    - name: Configure UFW default policies
+      community.general.ufw:
+        direction: incoming
+        policy: deny
+
+    - name: Allow configured TCP ports through UFW
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+      loop: "{{ allowed_tcp_ports }}"
+
+    - name: Enable UFW firewall
+      community.general.ufw:
+        state: enabled
+
+    - name: Configure Fail2ban SSH jail
+      ansible.builtin.template:
+        src: templates/jail.local.j2
+        dest: /etc/fail2ban/jail.local
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart fail2ban
+
+    - name: Ensure Fail2ban service is enabled and running
+      ansible.builtin.service:
+        name: fail2ban
+        state: started
+        enabled: true
+
+    - name: Enable unattended security upgrades
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          APT::Periodic::AutocleanInterval "7";
+      when: enable_unattended_upgrades | bool
+
+    - name: Install Docker Engine (optional)
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+        state: present
+      when: install_docker | bool
+
+    - name: Add operations user to docker group
+      ansible.builtin.user:
+        name: "{{ ops_user }}"
+        groups: docker
+        append: true
+      when: install_docker | bool
+
+    - name: Ensure Docker service is enabled and running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+      when: install_docker | bool
+
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
+
+    - name: Restart fail2ban
+      ansible.builtin.service:
+        name: fail2ban
+        state: restarted

@@ -1,0 +1,20 @@
+# Configurable variables for Linux server bootstrap & hardening
+ops_user: "ops"
+ops_ssh_public_key: "ssh-ed25519 AAAA... replace-with-your-public-key"
+server_timezone: "Europe/Warsaw"
+
+# Firewall (UFW) allowed TCP ports
+ssh_port: 22
+allowed_tcp_ports:
+  - 22
+  - 80
+  - 443
+
+# Fail2ban SSH brute-force protection
+fail2ban_maxretry: 5
+fail2ban_bantime: "1h"
+fail2ban_findtime: "10m"
+
+# Optional components
+install_docker: true
+enable_unattended_upgrades: true
